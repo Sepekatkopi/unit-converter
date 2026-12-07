@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unit Converter</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    margin: 0; padding: 24px;
+    background: #f4f6f8; color: #1c2530;
+  }
+  main { max-width: 480px; margin: 0 auto; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  p.sub { color: #5b6b7a; margin: 0 0 20px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tabs button {
+    flex: 1; padding: 10px; font-size: 1rem; cursor: pointer;
+    border: 1px solid #c8d2dc; border-radius: 8px; background: #fff;
+  }
+  .tabs button.active { background: #1c6dd9; color: #fff; border-color: #1c6dd9; }
+  .card { background: #fff; border: 1px solid #dfe6ec; border-radius: 12px; padding: 20px; }
+  label { display: block; font-size: 0.9rem; color: #5b6b7a; margin: 12px 0 4px; }
+  label:first-child { margin-top: 0; }
+  input, select {
+    width: 100%; padding: 10px; font-size: 1.05rem;
+    border: 1px solid #c8d2dc; border-radius: 8px; background: #fff;
+  }
+  .row { display: flex; gap: 12px; align-items: flex-end; }
+  .row > div { flex: 1; }
+  .swap {
+    flex: 0 0 auto; padding: 10px 14px; font-size: 1.1rem; cursor: pointer;
+    border: 1px solid #c8d2dc; border-radius: 8px; background: #fff;
+  }
+  .result {
+    margin-top: 20px; padding: 14px; border-radius: 8px;
+    background: #eef4fc; font-size: 1.25rem; font-weight: 600;
+    word-break: break-all;
+  }
+  .result small { display: block; font-size: 0.85rem; font-weight: 400; color: #5b6b7a; margin-top: 4px; }
+  footer { margin-top: 20px; font-size: 0.85rem; color: #5b6b7a; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Unit Converter</h1>
+  <p class="sub">Convert length, weight, and temperature. Works offline — no network needed.</p>
+
+  <div class="tabs" id="tabs">
+    <button type="button" data-category="length" class="active">Length</button>
+    <button type="button" data-category="weight">Weight</button>
+    <button type="button" data-category="temperature">Temperature</button>
+  </div>
+
+  <div class="card">
+    <label for="value">Value</label>
+    <input id="value" type="number" step="any" value="1" inputmode="decimal">
+
+    <div class="row">
+      <div>
+        <label for="from">From</label>
+        <select id="from"></select>
+      </div>
+      <button type="button" class="swap" id="swap" title="Swap units">&#8646;</button>
+      <div>
+        <label for="to">To</label>
+        <select id="to"></select>
+      </div>
+    </div>
+
+    <div class="result" id="result"></div>
+  </div>
+
+  <footer>Length and weight convert through a base unit; temperature uses the exact formulas.</footer>
+</main>
+
+<script>
+'use strict';
+
+/* ---- Pure conversion logic (no DOM) ---- */
+
+const CATEGORIES = {
+  length: {
+    label: 'Length',
+    base: 'm',
+    units: {
+      mm: { label: 'Millimeter (mm)', toBase: 0.001 },
+      cm: { label: 'Centimeter (cm)', toBase: 0.01 },
+      m:  { label: 'Meter (m)', toBase: 1 },
+      km: { label: 'Kilometer (km)', toBase: 1000 },
+      in: { label: 'Inch (in)', toBase: 0.0254 },
+      ft: { label: 'Foot (ft)', toBase: 0.3048 },
+      yd: { label: 'Yard (yd)', toBase: 0.9144 },
+      mi: { label: 'Mile (mi)', toBase: 1609.344 },
+    },
+  },
+  weight: {
+    label: 'Weight',
+    base: 'g',
+    units: {
+      mg: { label: 'Milligram (mg)', toBase: 0.001 },
+      g:  { label: 'Gram (g)', toBase: 1 },
+      kg: { label: 'Kilogram (kg)', toBase: 1000 },
+      oz: { label: 'Ounce (oz)', toBase: 28.349523125 },
+      lb: { label: 'Pound (lb)', toBase: 453.59237 },
+      t:  { label: 'Tonne (t)', toBase: 1000000 },
+    },
+  },
+  temperature: {
+    label: 'Temperature',
+    base: 'C',
+    units: {
+      C: { label: 'Celsius (°C)' },
+      F: { label: 'Fahrenheit (°F)' },
+      K: { label: 'Kelvin (K)' },
+    },
+  },
+};
+
+function toBaseTemperature(value, unit) {
+  if (unit === 'C') return value;
+  if (unit === 'F') return (value - 32) * 5 / 9;
+  if (unit === 'K') return value - 273.15;
+  throw new Error('unknown temperature unit: ' + unit);
+}
+
+function fromBaseTemperature(celsius, unit) {
+  if (unit === 'C') return celsius;
+  if (unit === 'F') return celsius * 9 / 5 + 32;
+  if (unit === 'K') return celsius + 273.15;
+  throw new Error('unknown temperature unit: ' + unit);
+}
+
+/**
+ * Convert a value from one unit to another within a category.
+ * @param {number} value
+ * @param {string} fromUnit
+ * @param {string} toUnit
+ * @param {string} category - 'length' | 'weight' | 'temperature'
+ * @returns {number}
+ */
+function convert(value, fromUnit, toUnit, category) {
+  const cat = CATEGORIES[category];
+  if (!cat) throw new Error('unknown category: ' + category);
+  if (!cat.units[fromUnit]) throw new Error('unknown unit: ' + fromUnit);
+  if (!cat.units[toUnit]) throw new Error('unknown unit: ' + toUnit);
+  if (category === 'temperature') {
+    return fromBaseTemperature(toBaseTemperature(value, fromUnit), toUnit);
+  }
+  const base = value * cat.units[fromUnit].toBase;
+  return base / cat.units[toUnit].toBase;
+}
+
+/* ---- DOM wiring (browser only) ---- */
+
+if (typeof document !== 'undefined') {
+  const tabsEl = document.getElementById('tabs');
+  const valueEl = document.getElementById('value');
+  const fromEl = document.getElementById('from');
+  const toEl = document.getElementById('to');
+  const resultEl = document.getElementById('result');
+  const swapEl = document.getElementById('swap');
+
+  let category = 'length';
+
+  function fillUnits() {
+    const units = CATEGORIES[category].units;
+    const keys = Object.keys(units);
+    fromEl.innerHTML = '';
+    toEl.innerHTML = '';
+    keys.forEach((key) => {
+      const opt1 = document.createElement('option');
+      opt1.value = key;
+      opt1.textContent = units[key].label;
+      fromEl.appendChild(opt1);
+      const opt2 = document.createElement('option');
+      opt2.value = key;
+      opt2.textContent = units[key].label;
+      toEl.appendChild(opt2);
+    });
+    // Sensible defaults per category.
+    if (category === 'length') { fromEl.value = 'km'; toEl.value = 'm'; }
+    if (category === 'weight') { fromEl.value = 'kg'; toEl.value = 'g'; }
+    if (category === 'temperature') { fromEl.value = 'C'; toEl.value = 'F'; }
+  }
+
+  function formatNumber(n) {
+    if (!isFinite(n)) return '—';
+    const rounded = Math.round(n * 1e10) / 1e10;
+    return String(rounded);
+  }
+
+  function update() {
+    const value = parseFloat(valueEl.value);
+    if (isNaN(value)) {
+      resultEl.innerHTML = 'Enter a number';
+      return;
+    }
+    try {
+      const out = convert(value, fromEl.value, toEl.value, category);
+      const fromLabel = CATEGORIES[category].units[fromEl.value].label;
+      const toLabel = CATEGORIES[category].units[toEl.value].label;
+      resultEl.innerHTML =
+        formatNumber(out) + ' ' + toEl.value +
+        '<small>' + formatNumber(value) + ' ' + fromLabel +
+        ' = ' + formatNumber(out) + ' ' + toLabel + '</small>';
+    } catch (err) {
+      resultEl.textContent = err.message;
+    }
+  }
+
+  tabsEl.addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-category]');
+    if (!btn) return;
+    tabsEl.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    category = btn.dataset.category;
+    fillUnits();
+    update();
+  });
+
+  swapEl.addEventListener('click', () => {
+    const tmp = fromEl.value;
+    fromEl.value = toEl.value;
+    toEl.value = tmp;
+    update();
+  });
+
+  valueEl.addEventListener('input', update);
+  fromEl.addEventListener('change', update);
+  toEl.addEventListener('change', update);
+
+  fillUnits();
+  update();
+}
+
+// Export for Node-based tests (ignored by browsers).
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { convert, CATEGORIES };
+}
+</script>
+</body>
+</html>
